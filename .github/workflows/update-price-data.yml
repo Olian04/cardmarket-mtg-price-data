@@ -67,12 +67,15 @@ jobs:
       # activity. Releases may not count, so add an empty commit before that.
       - name: Keep the schedule alive
         shell: bash
+        env:
+          REMOTE_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
         run: |
-          branch=$(gh api "repos/$GH_REPO" --jq .default_branch)
-          read -r head tree date < <(gh api "repos/$GH_REPO/commits/$branch" \
-            --jq '"\(.sha) \(.commit.tree.sha) \(.commit.committer.date)"')
-          if (( $(date +%s) - $(date -d "$date" +%s) > 45 * 86400 )); then
-            commit=$(gh api "repos/$GH_REPO/git/commits" --jq .sha \
-              -f message="Keep the scheduled workflow active" -f tree="$tree" -f "parents[]=$head")
-            gh api --method PATCH "repos/$GH_REPO/git/refs/heads/$branch" -f sha="$commit" --silent
+          # Cloning without a branch name checks out the default branch.
+          git clone --quiet --depth 1 "$REMOTE_URL" "$RUNNER_TEMP/repo"
+          cd "$RUNNER_TEMP/repo"
+          if (( $(date +%s) - $(git log -1 --format=%ct) > 45 * 86400 )); then
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit --quiet --allow-empty --message "Keep the scheduled workflow active"
+            git push --quiet origin HEAD
           fi
