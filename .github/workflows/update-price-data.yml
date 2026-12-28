@@ -1,0 +1,51 @@
+name: Update price data
+
+on:
+  schedule:
+    # Once a day at 14:23 UTC.
+    - cron: "23 14 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-price-data
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_URL: https://downloads.s3.cardmarket.com/productCatalog
+      DATA_BRANCH: data
+    steps:
+      - name: Publish the latest files as a single-commit branch
+        shell: bash
+        env:
+          REMOTE_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+        run: |
+          # A fresh repository has no parent commit, so the branch never gains history.
+          git init --quiet "$RUNNER_TEMP/data"
+          cd "$RUNNER_TEMP/data"
+
+          # Each entry is "path below BASE_URL" and "name of the array it must contain".
+          for source in \
+            "priceGuide/price_guide_1.json priceGuides" \
+            "productList/products_singles_1.json products" \
+            "productList/products_nonsingles_1.json products"
+          do
+            read -r path key <<< "$source"
+            file=${path##*/}
+            curl --fail --silent --show-error --location \
+              --retry 3 --retry-all-errors \
+              --output "$file" "$BASE_URL/$path"
+            # Refuse to overwrite good data with a truncated or unexpected response.
+            jq --exit-status --arg key "$key" '.version == 1 and (.[$key] | length > 0)' "$file" > /dev/null
+          done
+
+          git add -- *.json
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit --quiet --message "Price guide $(jq --raw-output .createdAt price_guide_1.json)"
+          git push --force "$REMOTE_URL" "HEAD:refs/heads/$DATA_BRANCH"
